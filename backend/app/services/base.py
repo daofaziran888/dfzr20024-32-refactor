@@ -6,6 +6,14 @@ from typing import Any
 from app.store import store
 
 
+def _entry_order(row: dict[str, Any]) -> int:
+    """把记录编号规范成可比较的整数；没有编号的记录排在最后。"""
+    try:
+        return int(row.get("id"))
+    except (TypeError, ValueError):
+        return 0
+
+
 class BaseModuleService:
     MODULE = ""
     ENTITY = ""
@@ -24,8 +32,14 @@ class BaseModuleService:
         status: str | None = None,
         page: int = 1,
         size: int = 20,
+        after: int | None = None,
     ) -> tuple[list[dict[str, Any]], int]:
-        rows = list(store.rows(self.MODULE))
+        # 记录编号按追加顺序稳定递增，先按编号固定顺序，避免状态流转或
+        # 翻页间隙中的写入把同一批记录挪到不同的偏移位置。
+        rows = sorted(
+            store.rows(self.MODULE),
+            key=lambda row: _entry_order(row),
+        )
         for field, expected in (filters or {}).items():
             if field in self.LIST_FIELDS:
                 rows = [
@@ -38,6 +52,11 @@ class BaseModuleService:
         if status:
             rows = [row for row in rows if row.get("status") == status]
         total = len(rows)
+        if after is not None:
+            # 游标翻页：只取编号大于 after 的记录。即使翻页期间有记录被
+            # 确认或新增，也不会因偏移漂移重复或漏掉后页记录。
+            rows = [row for row in rows if _entry_order(row) > after]
+            return rows[:size], total
         start = (page - 1) * size
         return rows[start:start + size], total
 
@@ -64,9 +83,31 @@ class BaseModuleService:
         rows.append(entry)
         return entry, []
 
-    def run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
+    def run_action(
+        self,
+        entry_id: int,
+        action: str,
+        request_id: str | None = None,
+    ) -> tuple[dict[str, Any] | None, str]:
         with store.edit(self.MODULE):
-            return self._run_action(entry_id, action)
+            # 同一动作请求编号的回执在同一事务内读取，保证重试动作不会
+            # 被再次执行，同时返回原回执里的记录，便于前端重新核对。
+            if request_id:
+                cached = store.action_receipt(request_id)
+                if cached is not None:
+                    if (
+                        cached["module"] != self.MODULE
+                        or cached["entry_id"] != entry_id
+                        or cached["action"] != action
+                    ):
+                        return None, "请求编号已用于其他动作，请更换后重试"
+                    return cached["entry"], cached["message"]
+            entry, message = self._run_action(entry_id, action)
+            if entry is not None and request_id:
+                store.record_action_receipt(
+                    request_id, self.MODULE, entry_id, action, entry, message,
+                )
+            return entry, message
 
     def _run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
         entry = store.find(self.MODULE, entry_id)

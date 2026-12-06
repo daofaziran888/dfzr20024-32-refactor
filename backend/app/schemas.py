@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any, Generic, TypeVar
 
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, BaseModel, Field
 
 T = TypeVar("T")
 
@@ -29,3 +29,9 @@ class EntryPayload(BaseModel):
 class ActionPayload(BaseModel):
     action: str
     remark: str | None = None
+    # 客户端为每次动作提交生成的稳定编号；重试同一编号只会拿到原回执，
+    # 不会把已经提交的确认动作再做一遍。兼容不同的命名方式。
+    request_id: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("request_id", "requestId", "idempotency_key"),
+    )

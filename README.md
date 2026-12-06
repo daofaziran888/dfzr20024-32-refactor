@@ -74,6 +74,10 @@ npm run dev
 ## 约定
 
 - 全部模块共享`frontend/src/views/WorkbenchView.vue|tsx`和一套资源路由。
+- 工作台共享取数、筛选、翻页、行选择和动作刷新写在 `frontend/src/data/workbench.ts`
+  与 `frontend/src/composables/useWorkbench.ts`，页面只负责渲染。
 - 各模块的校验和状态流转位于对应的服务文件中。
 - 列表接口统一返回 `{ items, total, page, size }`，动作接口统一返回 `{ ok, message }`。
+- 翻页可使用 `after=<记录编号>` 游标续取；动作可携带 `request_id`（或
+  `Idempotency-Key` 头），同一编号重试只返回原回执，不会重复执行。
 - 状态流转只允许在 `app/services` 里改，路由层不做业务判断。

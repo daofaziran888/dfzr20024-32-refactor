@@ -1,26 +1,23 @@
 import { request } from './client'
 import { moduleMeta } from '@/data/modules'
 import type { ActionResult, EntryRow, OverviewResult, PageResult } from '@/data/types'
+import {
+  listAllEntries,
+  newRequestId,
+  submitAction,
+} from '@/data/workbench'
 
 export { moduleMeta }
 
+/**
+ * 读取整份列表。翻页、去重与续取规则统一放在 `data/workbench.ts`，
+ * 这里只保留原有 `{ items, total, page, size }` 的返回形状。
+ */
 export async function listEntries(
   key: string,
   filters: Record<string, string> = {},
 ): Promise<PageResult> {
-  const query = new URLSearchParams(filters)
-  query.set('size', '200')
-  const items: EntryRow[] = []
-  for (let page = 1; ; page++) {
-    query.set('page', String(page))
-    const response = await request(`/api/${key}?${query}`)
-    if (!response.ok) throw new Error('业务数据读取失败')
-    const result: PageResult = await response.json()
-    items.push(...result.items)
-    if (!result.items.length || items.length >= result.total) {
-      return { ...result, items, total: items.length }
-    }
-  }
+  return await listAllEntries(key, filters)
 }
 
 export async function createEntry(
@@ -34,16 +31,17 @@ export async function createEntry(
   return await response.json()
 }
 
+/**
+ * 提交动作。可以传入稳定 requestId；未传入时为这次调用生成一个，
+ * 旧的调用方式行为不变。
+ */
 export async function runAction(
   key: string,
   id: number,
   action: string,
+  requestId: string = newRequestId(),
 ): Promise<ActionResult> {
-  const response = await request(`/api/${key}/${id}/actions`, {
-    method: 'POST',
-    body: JSON.stringify({ action }),
-  })
-  return await response.json()
+  return await submitAction(key, id, action, requestId)
 }
 
 export async function downloadEntries(
@@ -68,3 +66,5 @@ export async function loadOverview(): Promise<OverviewResult> {
   if (!response.ok) throw new Error('运营概览读取失败')
   return await response.json()
 }
+
+export type { EntryRow }

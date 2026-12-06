@@ -19,6 +19,12 @@ class Store:
             db.execute(
                 "CREATE TABLE IF NOT EXISTS modules (name TEXT PRIMARY KEY, records TEXT NOT NULL)"
             )
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS action_receipts ("
+                "request_id TEXT PRIMARY KEY, module TEXT NOT NULL, entry_id INTEGER NOT NULL, "
+                "action TEXT NOT NULL, entry TEXT NOT NULL, message TEXT NOT NULL, "
+                "created_at TEXT NOT NULL)"
+            )
             db.executemany(
                 "INSERT OR IGNORE INTO modules VALUES (?,?)",
                 [
@@ -54,6 +60,57 @@ class Store:
 
     def module_names(self):
         return sorted(SEED_ROWS)
+
+    def _write_db(self):
+        """动作回执与模块记录写在同一事务里，避免回执落后于实际提交。"""
+        active = self.active.get()
+        if active:
+            return active[0]
+        return None
+
+    def action_receipt(self, request_id):
+        active = self.active.get()
+        if active:
+            db = active[0]
+            row = db.execute(
+                "SELECT module, entry_id, action, entry, message FROM action_receipts "
+                "WHERE request_id=?",
+                (request_id,),
+            ).fetchone()
+        else:
+            with closing(self.connect()) as db:
+                row = db.execute(
+                    "SELECT module, entry_id, action, entry, message FROM action_receipts "
+                    "WHERE request_id=?",
+                    (request_id,),
+                ).fetchone()
+        if row is None:
+            return None
+        return {
+            "module": row[0],
+            "entry_id": row[1],
+            "action": row[2],
+            "entry": json.loads(row[3]),
+            "message": row[4],
+        }
+
+    def record_action_receipt(self, request_id, module, entry_id, action, entry, message):
+        from datetime import datetime, timezone
+
+        now = datetime.now(timezone.utc).isoformat()
+        db = self._write_db()
+        encoded = json.dumps(entry, ensure_ascii=False)
+        if db is not None:
+            db.execute(
+                "INSERT OR IGNORE INTO action_receipts VALUES (?,?,?,?,?,?,?)",
+                (request_id, module, entry_id, action, encoded, message, now),
+            )
+            return
+        with closing(self.connect()) as db, db:
+            db.execute(
+                "INSERT OR IGNORE INTO action_receipts VALUES (?,?,?,?,?,?,?)",
+                (request_id, module, entry_id, action, encoded, message, now),
+            )
 
     def rows(self, module):
         active = self.active.get()

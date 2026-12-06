@@ -29,15 +29,20 @@ def list_entries(
     status: str | None = Query(default=None),
     page: int = Query(default=1, ge=1),
     size: int = Query(default=20, ge=1, le=200),
+    after: int | None = Query(default=None, description="只返回编号大于该值的记录"),
+    after_id: int | None = Query(default=None, description="after 的兼容命名"),
 ) -> PageResult[dict]:
     service = require_service(module)
+    cursor = after if after is not None else after_id
     filters = {
         key: value.strip()
         for key, value in request.query_params.items()
         if key in service.LIST_FIELDS and value.strip()
     }
     items, total = service.list_entries(
-        filters=filters, keyword=keyword, status=status, page=page, size=size)
+        filters=filters, keyword=keyword, status=status, page=page, size=size,
+        after=cursor,
+    )
     return PageResult(items=items, total=total, page=page, size=size)
 
 
@@ -92,7 +97,14 @@ def create_entry(module: str, payload: EntryPayload) -> ActionResult:
 
 
 @router.post("/{module}/{entry_id}/actions", response_model=ActionResult)
-def run_action(module: str, entry_id: int, payload: ActionPayload) -> ActionResult:
+def run_action(
+    module: str,
+    entry_id: int,
+    payload: ActionPayload,
+    request: Request,
+) -> ActionResult:
     service = require_service(module)
-    entry, message = service.run_action(entry_id, payload.action.strip())
+    request_id = payload.request_id or request.headers.get("Idempotency-Key")
+    entry, message = service.run_action(
+        entry_id, payload.action.strip(), request_id)
     return ActionResult(ok=entry is not None, message=message, entry=entry)
